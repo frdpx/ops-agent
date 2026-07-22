@@ -54,14 +54,14 @@ def force_escalate_node(state: AgentState) -> dict:
 
 
 def route_after_agent(state: AgentState) -> Literal["tools", "force_escalate", "__end__"]:
-    # Step-limit check runs before the tool-call check, so a model that
-    # keeps requesting tools still gets cut off at MAX_STEPS.
+    last_message = state["messages"][-1]
+    if not getattr(last_message, "tool_calls", None):
+        return END
+    # A model that keeps requesting tools gets cut off at MAX_STEPS, but a
+    # final answer with no further tool calls is never overridden.
     if state.get("step_count", 0) >= MAX_STEPS:
         return "force_escalate"
-    last_message = state["messages"][-1]
-    if getattr(last_message, "tool_calls", None):
-        return "tools"
-    return END
+    return "tools"
 
 
 def build_graph():

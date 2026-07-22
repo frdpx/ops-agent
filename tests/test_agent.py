@@ -5,9 +5,9 @@ import json
 from unittest.mock import patch
 
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from agent.graph import build_graph
+from agent.graph import build_graph, route_after_agent
 from agent.guardrails import check_refund_eligibility
 from agent.prompts import SYSTEM_PROMPT
 from agent.tools import get_order
@@ -18,18 +18,49 @@ from agent.tools import get_order
 
 
 def test_guardrail_blocks_order_outside_30_day_window():
-    eligible, _reason = check_refund_eligibility("1002")
+    with patch("backend.mock_backend.random.random", return_value=1.0):
+        eligible, _reason = check_refund_eligibility("1002", 100.0)
     assert eligible is False
 
 
 def test_guardrail_allows_damaged_order_regardless_of_date():
-    eligible, _reason = check_refund_eligibility("1042")
+    with patch("backend.mock_backend.random.random", return_value=1.0):
+        eligible, _reason = check_refund_eligibility("1042", 5000.0)
     assert eligible is True
 
 
 def test_guardrail_blocks_nonexistent_order():
-    eligible, _reason = check_refund_eligibility("does-not-exist")
+    with patch("backend.mock_backend.random.random", return_value=1.0):
+        eligible, _reason = check_refund_eligibility("does-not-exist", 100.0)
     assert eligible is False
+
+
+def test_guardrail_blocks_amount_exceeding_order_total():
+    with patch("backend.mock_backend.random.random", return_value=1.0):
+        eligible, reason = check_refund_eligibility("1042", 999999.0)
+    assert eligible is False
+    assert "exceeds order total" in reason
+
+
+def test_route_after_agent_ends_on_final_answer_at_step_limit():
+    state = {
+        "messages": [AIMessage(content="All done, refund issued.", tool_calls=[])],
+        "step_count": 8,
+    }
+    assert route_after_agent(state) == "__end__"
+
+
+def test_route_after_agent_force_escalates_when_still_calling_tools_at_limit():
+    state = {
+        "messages": [
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "get_order", "args": {"order_id": "1042"}, "id": "1"}],
+            )
+        ],
+        "step_count": 8,
+    }
+    assert route_after_agent(state) == "force_escalate"
 
 
 def test_get_order_retries_through_injected_timeout():

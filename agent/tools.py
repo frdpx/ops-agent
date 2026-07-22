@@ -77,7 +77,7 @@ def issue_refund(order_id: str, amount: float, reason: str) -> dict:
     speculatively, "to check", or on an order you have not looked up. A
     code-level guardrail also blocks ineligible refunds before this actually
     runs, but you must already be certain before calling it."""
-    eligible, reason_detail = check_refund_eligibility(order_id)
+    eligible, reason_detail = check_refund_eligibility(order_id, amount)
     if not eligible:
         return {
             "success": False,

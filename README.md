@@ -66,11 +66,13 @@ of tools, regardless of what the model wants to do next.
 **Guardrail lives inside `issue_refund` itself, not as a separate graph node.**
 `agent/guardrails.py`'s `check_refund_eligibility` re-fetches the order from the
 backend and re-applies the policy rule every single time `issue_refund` is called —
-it never trusts what the model claims. This runs unconditionally regardless of which
-path through the graph led to the call, which is a stronger guarantee than a
-guardrail node the agent could route around by construction. The trade-off: the tool
-function does a bit more than "just call the backend" — acceptable here because the
-eligibility check is cheap and the safety property is worth the extra coupling.
+it never trusts what the model claims, for either eligibility (damaged / within 30
+days) or the requested `amount` (blocked if it exceeds the order's real total). This
+runs unconditionally regardless of which path through the graph led to the call,
+which is a stronger guarantee than a guardrail node the agent could route around by
+construction. The trade-off: the tool function does a bit more than "just call the
+backend" — acceptable here because the eligibility check is cheap and the safety
+property is worth the extra coupling.
 
 **Retry lives in the tool wrapper (`agent/tools.py`), not in the model's hands.**
 `get_order` is flaky by spec (~20% timeout). The wrapper retries up to 3 times with a
