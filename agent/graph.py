@@ -1,0 +1,78 @@
+from typing import Annotated, Literal, TypedDict
+
+from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import AIMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.prebuilt import ToolNode
+
+from agent.config import MAX_STEPS, MODEL_NAME
+from agent.observability import log_agent_turn, tool_call_logger
+from agent.tools import ALL_TOOLS, escalate_to_human
+
+
+class AgentState(TypedDict):
+    messages: Annotated[list, add_messages]
+    step_count: int
+
+
+_model = ChatAnthropic(model=MODEL_NAME)
+_model_with_tools = _model.bind_tools(ALL_TOOLS)
+
+
+def agent_node(state: AgentState) -> dict:
+    response = _model_with_tools.invoke(state["messages"])
+    new_step_count = state.get("step_count", 0) + 1
+    log_agent_turn(new_step_count, response)
+    return {"messages": [response], "step_count": new_step_count}
+
+
+def _last_seen_order_id(state: AgentState) -> str:
+    for msg in reversed(state["messages"]):
+        for call in getattr(msg, "tool_calls", None) or []:
+            order_id = call.get("args", {}).get("order_id")
+            if order_id:
+                return order_id
+    return "unknown"
+
+
+def force_escalate_node(state: AgentState) -> dict:
+    result = escalate_to_human.invoke({
+        "order_id": _last_seen_order_id(state),
+        "note": (
+            f"Agent exceeded the {MAX_STEPS}-step reasoning limit without "
+            "resolving the request. Escalating for human review."
+        ),
+    })
+    summary = AIMessage(
+        content=(
+            "I wasn't able to resolve this within the allowed number of steps, "
+            f"so I've escalated it to a human agent (ticket {result.get('ticket_number')})."
+        )
+    )
+    return {"messages": [summary]}
+
+
+def route_after_agent(state: AgentState) -> Literal["tools", "force_escalate", "__end__"]:
+    # Step-limit check runs before the tool-call check, so a model that
+    # keeps requesting tools still gets cut off at MAX_STEPS.
+    if state.get("step_count", 0) >= MAX_STEPS:
+        return "force_escalate"
+    last_message = state["messages"][-1]
+    if getattr(last_message, "tool_calls", None):
+        return "tools"
+    return END
+
+
+def build_graph():
+    graph = StateGraph(AgentState)
+    graph.add_node("agent", agent_node)
+    graph.add_node("tools", ToolNode(ALL_TOOLS, wrap_tool_call=tool_call_logger))
+    graph.add_node("force_escalate", force_escalate_node)
+
+    graph.add_edge(START, "agent")
+    graph.add_conditional_edges("agent", route_after_agent)
+    graph.add_edge("tools", "agent")
+    graph.add_edge("force_escalate", END)
+
+    return graph.compile()
