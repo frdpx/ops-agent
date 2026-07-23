@@ -1,23 +1,13 @@
 """Code-level (not prompt-based) refund eligibility check."""
-import time
-
+from agent.retry import retry_get_order
 from backend.mock_backend import get_order as _get_order
-
-_MAX_ATTEMPTS = 3
-_RETRY_DELAY_SECONDS = 0.3
 
 
 def check_refund_eligibility(order_id: str, amount: float) -> tuple[bool, str]:
     """Returns (eligible, reason). Always re-fetches the order rather than
     trusting the caller's claim, and re-derives the true order total rather
     than trusting the requested amount."""
-    order = None
-    for attempt in range(_MAX_ATTEMPTS):
-        order = _get_order(order_id)
-        if "error" not in order:
-            break
-        if attempt < _MAX_ATTEMPTS - 1:
-            time.sleep(_RETRY_DELAY_SECONDS)
+    order = retry_get_order(_get_order, order_id)
 
     if "error" in order:
         return False, f"could not verify order: {order['error']}"

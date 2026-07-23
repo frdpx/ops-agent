@@ -1,10 +1,9 @@
 """LangChain tool wrappers around backend/mock_backend.py."""
-import time
-
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from agent.guardrails import check_refund_eligibility
+from agent.retry import retry_get_order
 from backend.mock_backend import (
     escalate_to_human as _escalate_to_human,
     get_order as _get_order,
@@ -12,9 +11,6 @@ from backend.mock_backend import (
     issue_refund as _issue_refund,
     search_orders as _search_orders,
 )
-
-GET_ORDER_MAX_ATTEMPTS = 3
-GET_ORDER_RETRY_DELAY_SECONDS = 0.3
 
 
 @tool
@@ -41,14 +37,7 @@ def get_order(order_id: str) -> dict:
     still get {"error": "service timeout"} back, the backend is genuinely
     unavailable right now — tell the user and suggest trying again shortly,
     do not silently retry the call yourself."""
-    result = None
-    for attempt in range(GET_ORDER_MAX_ATTEMPTS):
-        result = _get_order(order_id)
-        if "error" not in result:
-            return result
-        if attempt < GET_ORDER_MAX_ATTEMPTS - 1:
-            time.sleep(GET_ORDER_RETRY_DELAY_SECONDS)
-    return result
+    return retry_get_order(_get_order, order_id)
 
 
 @tool

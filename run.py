@@ -14,7 +14,13 @@ def main() -> None:
         "messages": [SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=user_input)],
         "step_count": 0,
     }
-    result = graph.invoke(state)
+
+    try:
+        result = graph.invoke(state)
+    except Exception as exc:
+        print(f"\nThe agent failed to complete this request: {exc}")
+        print("Please try again shortly, or escalate this to a human agent manually.")
+        return
 
     print()
     for msg in result["messages"]:

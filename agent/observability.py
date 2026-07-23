@@ -23,6 +23,15 @@ def log_agent_turn(step_count: int, ai_message) -> None:
     })
 
 
+def log_force_escalate(order_id: str, ticket_number: str | None, error: str | None = None) -> None:
+    _write({
+        "type": "force_escalate",
+        "order_id": order_id,
+        "ticket_number": ticket_number,
+        "error": error,
+    })
+
+
 def tool_call_logger(request, handler):
     start = time.perf_counter()
     name = request.tool_call["name"]

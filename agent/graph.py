@@ -1,3 +1,4 @@
+import time
 from typing import Annotated, Literal, TypedDict
 
 from langchain_anthropic import ChatAnthropic
@@ -7,8 +8,11 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 
 from agent.config import MAX_STEPS, MODEL_NAME
-from agent.observability import log_agent_turn, tool_call_logger
+from agent.observability import log_agent_turn, log_force_escalate, tool_call_logger
 from agent.tools import ALL_TOOLS, escalate_to_human
+
+MODEL_CALL_MAX_ATTEMPTS = 3
+MODEL_CALL_RETRY_DELAY_SECONDS = 1.0
 
 
 class AgentState(TypedDict):
@@ -21,7 +25,15 @@ _model_with_tools = _model.bind_tools(ALL_TOOLS)
 
 
 def agent_node(state: AgentState) -> dict:
-    response = _model_with_tools.invoke(state["messages"])
+    response = None
+    for attempt in range(MODEL_CALL_MAX_ATTEMPTS):
+        try:
+            response = _model_with_tools.invoke(state["messages"])
+            break
+        except Exception:
+            if attempt == MODEL_CALL_MAX_ATTEMPTS - 1:
+                raise
+            time.sleep(MODEL_CALL_RETRY_DELAY_SECONDS)
     new_step_count = state.get("step_count", 0) + 1
     log_agent_turn(new_step_count, response)
     return {"messages": [response], "step_count": new_step_count}
@@ -37,20 +49,27 @@ def _last_seen_order_id(state: AgentState) -> str:
 
 
 def force_escalate_node(state: AgentState) -> dict:
-    result = escalate_to_human.invoke({
-        "order_id": _last_seen_order_id(state),
-        "note": (
-            f"Agent exceeded the {MAX_STEPS}-step reasoning limit without "
-            "resolving the request. Escalating for human review."
-        ),
-    })
-    summary = AIMessage(
-        content=(
-            "I wasn't able to resolve this within the allowed number of steps, "
-            f"so I've escalated it to a human agent (ticket {result.get('ticket_number')})."
-        )
+    order_id = _last_seen_order_id(state)
+    note = (
+        f"Agent exceeded the {MAX_STEPS}-step reasoning limit without "
+        "resolving the request. Escalating for human review."
     )
-    return {"messages": [summary]}
+    try:
+        result = escalate_to_human.invoke({"order_id": order_id, "note": note})
+        ticket_number = result.get("ticket_number")
+        log_force_escalate(order_id, ticket_number)
+        content = (
+            "I wasn't able to resolve this within the allowed number of steps, "
+            f"so I've escalated it to a human agent (ticket {ticket_number})."
+        )
+    except Exception as exc:
+        log_force_escalate(order_id, None, error=str(exc))
+        content = (
+            "I wasn't able to resolve this within the allowed number of steps, "
+            f"and automatic escalation also failed for order {order_id}. "
+            "Please escalate this to a human agent manually."
+        )
+    return {"messages": [AIMessage(content=content)]}
 
 
 def route_after_agent(state: AgentState) -> Literal["tools", "force_escalate", "__end__"]:
