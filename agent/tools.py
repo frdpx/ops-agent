@@ -103,9 +103,10 @@ def ask_clarification(question: str) -> dict:
     """Not a backend call. Use this when the user's request is ambiguous and
     you cannot proceed safely without more information — e.g. "refund this
     customer" with no order specified, or no email given. Calling this ends
-    the current turn and shows `question` to the support rep instead of
-    taking any action. Never guess an order_id, pick "the last order", or
-    invent details just to have something to act on."""
+    the run: `question` is shown to the support rep and you get no further
+    turn, so do not pair it with other tool calls or plan to continue after
+    it. Never guess an order_id, pick "the last order", or invent details
+    just to have something to act on."""
     return {"clarification_needed": question}
 
 

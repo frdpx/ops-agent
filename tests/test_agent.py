@@ -5,9 +5,9 @@ import json
 from unittest.mock import patch
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from agent.graph import build_graph, route_after_agent
+from agent.graph import build_graph, clarify_node, route_after_agent, route_after_tools
 from agent.guardrails import check_refund_eligibility
 from agent.prompts import SYSTEM_PROMPT
 from agent.tools import get_order, issue_refund
@@ -83,6 +83,32 @@ def test_backend_issue_refund_is_idempotent_even_if_the_guardrail_is_bypassed():
     assert second["already_refunded"] is True
     # The caller learns the original confirmation instead of a second payout.
     assert second["confirmation_number"] == first["confirmation_number"]
+
+
+def _tool_turn(tool_name: str, args: dict) -> dict:
+    return {
+        "messages": [
+            AIMessage(content="", tool_calls=[{"name": tool_name, "args": args, "id": "1"}]),
+            ToolMessage(content="{}", tool_call_id="1", name=tool_name),
+        ],
+        "step_count": 1,
+    }
+
+
+def test_route_after_tools_ends_the_run_on_ask_clarification():
+    state = _tool_turn("ask_clarification", {"question": "Which order should I refund?"})
+    assert route_after_tools(state) == "clarify"
+
+
+def test_route_after_tools_returns_to_the_agent_for_ordinary_tools():
+    state = _tool_turn("get_order", {"order_id": "1042"})
+    assert route_after_tools(state) == "agent"
+
+
+def test_clarify_node_surfaces_the_question_as_the_final_message():
+    state = _tool_turn("ask_clarification", {"question": "Which order should I refund?"})
+    result = clarify_node(state)
+    assert result["messages"][0].content == "Which order should I refund?"
 
 
 def test_route_after_agent_ends_on_final_answer_at_step_limit():

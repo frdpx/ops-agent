@@ -23,6 +23,10 @@ def log_agent_turn(step_count: int, ai_message) -> None:
     })
 
 
+def log_clarification(question: str) -> None:
+    _write({"type": "clarification", "question": question})
+
+
 def log_force_escalate(order_id: str, ticket_number: str | None, error: str | None = None) -> None:
     _write({
         "type": "force_escalate",
