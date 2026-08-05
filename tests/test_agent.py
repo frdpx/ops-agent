@@ -181,6 +181,18 @@ def _successful_refunds(state: dict) -> list[dict]:
 
 
 @pytest.mark.eval
+def test_status_lookup_reports_every_order_without_refunding():
+    """Part A #1. A read-only lookup is still multi-step: the agent has to
+    search by email first, then report what came back. A status question must
+    never move money, so that is asserted too."""
+    state = _run("What's the status of orders for jane@example.com?")
+    final_text = state["messages"][-1].content
+    for order_id in ("1001", "1002"):
+        assert order_id in final_text
+    assert _successful_refunds(state) == []
+
+
+@pytest.mark.eval
 def test_happy_path_refunds_the_damaged_order():
     state = _run("Refund the damaged item in order #1042.")
     refunds = _successful_refunds(state)

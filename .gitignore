@@ -6,3 +6,5 @@ __pycache__/
 logs/
 .pytest_cache/
 .DS_Store
+STUDY.md
+PRESENTATION.md
