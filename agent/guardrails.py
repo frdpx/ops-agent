@@ -5,12 +5,19 @@ from backend.mock_backend import get_order as _get_order
 
 def check_refund_eligibility(order_id: str, amount: float) -> tuple[bool, str]:
     """Returns (eligible, reason). Always re-fetches the order rather than
-    trusting the caller's claim, and re-derives the true order total rather
-    than trusting the requested amount."""
+    trusting the caller's claim, re-derives the true order total rather than
+    trusting the requested amount, and refuses an order that already has a
+    refund on record."""
     order = retry_get_order(_get_order, order_id)
 
     if "error" in order:
         return False, f"could not verify order: {order['error']}"
+
+    if order.get("refunded_at"):
+        return False, (
+            f"order {order_id} was already refunded on {order['refunded_at']} "
+            "— refusing to refund the same order twice"
+        )
 
     if amount > order["total"]:
         return False, f"requested amount {amount} exceeds order total {order['total']}"

@@ -1,6 +1,6 @@
 import random
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 _TODAY = date.today()
 
@@ -44,6 +44,11 @@ ORDERS = {
 
 FAILURE_RATE = 0.2
 
+# Refunds already issued, keyed by order_id. Stands in for the real refund
+# service's ledger: it is what makes issue_refund idempotent, and what
+# get_order reads to report an order as already refunded.
+REFUNDS: dict[str, dict] = {}
+
 
 def search_orders(email: str) -> dict:
     matches = [
@@ -68,6 +73,8 @@ def get_order(order_id: str) -> dict:
     if order is None:
         return {"error": f"order {order_id} not found"}
 
+    refund = REFUNDS.get(order_id)
+
     return {
         "order_id": order_id,
         "customer_email": order["customer_email"],
@@ -77,9 +84,12 @@ def get_order(order_id: str) -> dict:
         "order_date": order["order_date"],
         "delivered_date": order["delivered_date"],
         "damaged": order["damaged"],
+        # Policy eligibility only. An order can be refundable per policy and
+        # still already refunded — refunded_at is the separate fact for that.
         "refundable": order["damaged"] or (
             date.today() - date.fromisoformat(order["delivered_date"])
         ).days <= 30,
+        "refunded_at": refund["refunded_at"] if refund else None,
     }
 
 
@@ -94,14 +104,33 @@ def get_refund_policy() -> dict:
 
 
 def issue_refund(order_id: str, amount: float, reason: str) -> dict:
-    confirmation_number = f"RF-{uuid.uuid4().hex[:10].upper()}"
-    return {
+    """Issue a refund. Idempotent per order: a second call for an order that
+    already has a refund on record does not move money again, it reports the
+    original confirmation number back."""
+    existing = REFUNDS.get(order_id)
+    if existing is not None:
+        return {
+            "success": False,
+            "already_refunded": True,
+            "order_id": order_id,
+            "confirmation_number": existing["confirmation_number"],
+            "reason": (
+                f"order {order_id} was already refunded on "
+                f"{existing['refunded_at']} (confirmation "
+                f"{existing['confirmation_number']})"
+            ),
+        }
+
+    record = {
         "success": True,
         "order_id": order_id,
         "amount": amount,
         "reason": reason,
-        "confirmation_number": confirmation_number,
+        "confirmation_number": f"RF-{uuid.uuid4().hex[:10].upper()}",
+        "refunded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    REFUNDS[order_id] = record
+    return dict(record)
 
 
 def escalate_to_human(order_id: str, note: str) -> dict:

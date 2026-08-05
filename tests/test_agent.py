@@ -10,7 +10,18 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from agent.graph import build_graph, route_after_agent
 from agent.guardrails import check_refund_eligibility
 from agent.prompts import SYSTEM_PROMPT
-from agent.tools import get_order
+from agent.tools import get_order, issue_refund
+from backend.mock_backend import REFUNDS, issue_refund as backend_issue_refund
+
+
+@pytest.fixture(autouse=True)
+def reset_refund_ledger():
+    """The backend's refund ledger is module-level state. Clear it around every
+    test so idempotency from one test can't block a refund in the next."""
+    REFUNDS.clear()
+    yield
+    REFUNDS.clear()
+
 
 # ---------------------------------------------------------------------
 # unit tests -- guardrail + retry, no LLM involved
@@ -40,6 +51,38 @@ def test_guardrail_blocks_amount_exceeding_order_total():
         eligible, reason = check_refund_eligibility("1042", 999999.0)
     assert eligible is False
     assert "exceeds order total" in reason
+
+
+def test_guardrail_blocks_a_second_refund_for_the_same_order():
+    with patch("backend.mock_backend.random.random", return_value=1.0):
+        check_refund_eligibility("1042", 5000.0)  # eligible before any refund
+        backend_issue_refund("1042", 5000.0, "damaged item")
+        eligible, reason = check_refund_eligibility("1042", 5000.0)
+    assert eligible is False
+    assert "already refunded" in reason
+
+
+def test_issue_refund_tool_does_not_pay_out_twice():
+    with patch("backend.mock_backend.random.random", return_value=1.0):
+        first = issue_refund.invoke(
+            {"order_id": "1042", "amount": 5000.0, "reason": "damaged item"}
+        )
+        second = issue_refund.invoke(
+            {"order_id": "1042", "amount": 5000.0, "reason": "damaged item"}
+        )
+    assert first["success"] is True
+    assert second["success"] is False
+    assert second["blocked_by_guardrail"] is True
+
+
+def test_backend_issue_refund_is_idempotent_even_if_the_guardrail_is_bypassed():
+    first = backend_issue_refund("1001", 590.0, "changed mind")
+    second = backend_issue_refund("1001", 590.0, "changed mind")
+    assert first["success"] is True
+    assert second["success"] is False
+    assert second["already_refunded"] is True
+    # The caller learns the original confirmation instead of a second payout.
+    assert second["confirmation_number"] == first["confirmation_number"]
 
 
 def test_route_after_agent_ends_on_final_answer_at_step_limit():

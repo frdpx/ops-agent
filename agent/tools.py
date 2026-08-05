@@ -32,7 +32,9 @@ class GetOrderInput(BaseModel):
 def get_order(order_id: str) -> dict:
     """Look up full details of a single order by ID, including delivered_date
     and a computed 'refundable' flag (true if the item was damaged, or if it
-    was delivered within the last 30 days). This backend is flaky: this
+    was delivered within the last 30 days). It also returns 'refunded_at': if
+    that is not null the order has ALREADY been refunded — report the existing
+    refund to the user instead of issuing another one. This backend is flaky: this
     wrapper already retries automatically on transient timeouts, so if you
     still get {"error": "service timeout"} back, the backend is genuinely
     unavailable right now — tell the user and suggest trying again shortly,
@@ -61,11 +63,14 @@ class IssueRefundInput(BaseModel):
 @tool("issue_refund", args_schema=IssueRefundInput)
 def issue_refund(order_id: str, amount: float, reason: str) -> dict:
     """IRREVERSIBLE: issues a real refund and returns a confirmation number.
-    Only call this after get_order has confirmed refundable=true for this
-    order AND you have explicit confirmation to proceed — never call this
-    speculatively, "to check", or on an order you have not looked up. A
-    code-level guardrail also blocks ineligible refunds before this actually
-    runs, but you must already be certain before calling it."""
+    Only call this after get_order has confirmed refundable=true and
+    refunded_at=null for this order AND you have explicit confirmation to
+    proceed — never call this speculatively, "to check", or on an order you
+    have not looked up. Calling it twice for the same order does NOT refund
+    twice; the second call is rejected and reports the original confirmation
+    number. A code-level guardrail also blocks ineligible and already-refunded
+    orders before this actually runs, but you must already be certain before
+    calling it."""
     eligible, reason_detail = check_refund_eligibility(order_id, amount)
     if not eligible:
         return {
